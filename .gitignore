@@ -1,1 +1,5 @@
 node_modules/
+
+# Lead contact data (phones/emails) – keep out of the repo
+calls/call-sheet.html
+calls/call-sheet.pdf
