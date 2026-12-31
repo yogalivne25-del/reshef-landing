@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Z-Credit – תשלום הרשמה לקורס
  * Description: טופס הרשמה לקורס עם תשלום בעמוד המאובטח של Z-Credit (WebCheckout). שורטקוד: [zcredit_course_form]
- * Version: 1.0.0
+ * Version: 1.0.1
  * Requires PHP: 7.4
  * Text Domain: zcp
  */
@@ -16,6 +16,14 @@ final class ZCP_Course_Payment {
 	const OPT      = 'zcp_settings';
 	const CPT      = 'zcp_order';
 	const API_BASE = 'https://pci.zcredit.co.il/webcheckout/api/WebCheckout/';
+
+	private static $last_http = '';
+
+	private static function log( $msg ) {
+		$log = (array) get_option( 'zcp_log', array() );
+		array_unshift( $log, current_time( 'mysql' ) . ' – ' . $msg );
+		update_option( 'zcp_log', array_slice( $log, 0, 10 ), false );
+	}
 
 	public static function init() {
 		add_action( 'init', array( __CLASS__, 'register_cpt' ) );
@@ -107,6 +115,9 @@ final class ZCP_Course_Payment {
 				</table>
 				<?php submit_button( 'שמירה' ); ?>
 			</form>
+			<h2>יומן שגיאות אחרונות</h2>
+			<?php $log = (array) get_option( 'zcp_log', array() ); ?>
+			<?php if ( $log ) : ?><ul><?php foreach ( $log as $l ) : ?><li><?php echo esc_html( $l ); ?></li><?php endforeach; ?></ul><?php else : ?><p>אין שגיאות.</p><?php endif; ?>
 			<p>ההרשמות נשמרות תחת <a href="<?php echo esc_url( admin_url( 'edit.php?post_type=' . self::CPT ) ); ?>">הרשמות לקורס</a>.</p>
 		</div>
 		<?php
@@ -173,7 +184,7 @@ final class ZCP_Course_Payment {
 			<p><label>שם מלא<br><input type="text" name="zcp_name" required maxlength="80" autocomplete="name"></label></p>
 			<p><label>טלפון<br><input type="tel" name="zcp_phone" required maxlength="20" autocomplete="tel" inputmode="tel"></label></p>
 			<p><label>מייל<br><input type="email" name="zcp_email" required maxlength="120" autocomplete="email"></label></p>
-			<p style="position:absolute;left:-9999px" aria-hidden="true"><input type="text" name="company" tabindex="-1" autocomplete="off"></p>
+			<div style="display:none" aria-hidden="true"><input type="text" name="zcp_hp_x7" value="" tabindex="-1" autocomplete="new-password"></div>
 			<input type="hidden" name="zcp_back" value="<?php echo esc_url( get_permalink() ); ?>">
 			<p><button type="submit"><?php echo esc_html( self::opt( 'button_text' ) ); ?></button></p>
 			<p class="zcp-note">התשלום מתבצע בעמוד המאובטח של Z-Credit.</p>
@@ -188,10 +199,12 @@ final class ZCP_Course_Payment {
 		$fail = add_query_arg( 'zcp_error', '1', $back );
 
 		if ( ! isset( $_POST['zcp_nonce'] ) || ! wp_verify_nonce( sanitize_text_field( wp_unslash( $_POST['zcp_nonce'] ) ), 'zcp_pay' ) ) {
+			self::log( 'nonce לא תקין (כנראה קאש בעמוד ההרשמה)' );
 			wp_safe_redirect( $fail );
 			exit;
 		}
-		if ( ! empty( $_POST['company'] ) ) { // honeypot
+		if ( ! empty( $_POST['zcp_hp_x7'] ) ) { // honeypot
+			self::log( 'honeypot: נחסם כבוט' );
 			wp_safe_redirect( $back );
 			exit;
 		}
@@ -203,6 +216,7 @@ final class ZCP_Course_Payment {
 		$key   = self::opt( 'key' );
 
 		if ( '' === $name || strlen( $phone ) < 9 || ! is_email( $email ) || $price <= 0 || '' === $key ) {
+			self::log( 'נתונים חסרים/לא תקינים (שם, טלפון 9+ ספרות, מייל, מחיר או מפתח)' );
 			wp_safe_redirect( $fail );
 			exit;
 		}
@@ -265,7 +279,9 @@ final class ZCP_Course_Payment {
 		$res = self::api( 'CreateSession', $body );
 		if ( ! $res || ! empty( $res['HasError'] ) || empty( $res['SessionUrl'] ) || empty( $res['SessionId'] ) ) {
 			update_post_meta( $order_id, '_zcp_status', 'error' );
-			update_post_meta( $order_id, '_zcp_error', $res ? ( ( $res['ReturnCode'] ?? '' ) . ' ' . ( $res['ReturnMessage'] ?? '' ) ) : 'no response' );
+			$why = $res ? ( ( $res['ReturnCode'] ?? '' ) . ' ' . ( $res['ReturnMessage'] ?? '' ) ) : 'אין תשובה מ-Z-Credit (' . self::$last_http . ')';
+			update_post_meta( $order_id, '_zcp_error', $why );
+			self::log( 'CreateSession נכשל: ' . $why );
 			wp_safe_redirect( $fail );
 			exit;
 		}
@@ -365,8 +381,10 @@ final class ZCP_Course_Payment {
 			)
 		);
 		if ( is_wp_error( $r ) ) {
+			self::$last_http = $r->get_error_message();
 			return null;
 		}
+		self::$last_http = 'HTTP ' . wp_remote_retrieve_response_code( $r );
 		$json = json_decode( wp_remote_retrieve_body( $r ), true );
 		return is_array( $json ) ? $json : null;
 	}
