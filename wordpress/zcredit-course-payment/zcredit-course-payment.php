@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Z-Credit – תשלום הרשמה לקורס
  * Description: טופס הרשמה לקורס עם תשלום בעמוד המאובטח של Z-Credit (WebCheckout). שורטקוד: [zcredit_course_form]
- * Version: 1.0.2
+ * Version: 1.0.3
  * Requires PHP: 7.4
  * Text Domain: zcp
  */
@@ -392,6 +392,14 @@ final class ZCP_Course_Payment {
 		}
 		if ( ! is_array( $json ) ) {
 			return null;
+		}
+		// CreateSession מחזיר את התוצאה בתוך "Data"
+		if ( isset( $json['Data'] ) && is_array( $json['Data'] ) ) {
+			$outer_error = ! empty( $json['HasError'] );
+			$json        = $json['Data'];
+			if ( $outer_error ) {
+				$json['HasError'] = true;
+			}
 		}
 		// מפתחות לא תלויי רישיות (SessionUrl / sessionUrl)
 		$norm = array();
