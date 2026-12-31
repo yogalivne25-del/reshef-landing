@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Z-Credit – תשלום הרשמה לקורס
  * Description: טופס הרשמה לקורס עם תשלום בעמוד המאובטח של Z-Credit (WebCheckout). שורטקוד: [zcredit_course_form]
- * Version: 1.0.1
+ * Version: 1.0.2
  * Requires PHP: 7.4
  * Text Domain: zcp
  */
@@ -279,7 +279,7 @@ final class ZCP_Course_Payment {
 		$res = self::api( 'CreateSession', $body );
 		if ( ! $res || ! empty( $res['HasError'] ) || empty( $res['SessionUrl'] ) || empty( $res['SessionId'] ) ) {
 			update_post_meta( $order_id, '_zcp_status', 'error' );
-			$why = $res ? ( ( $res['ReturnCode'] ?? '' ) . ' ' . ( $res['ReturnMessage'] ?? '' ) ) : 'אין תשובה מ-Z-Credit (' . self::$last_http . ')';
+			$why = ( $res ? ( ( $res['ReturnCode'] ?? '' ) . ' ' . ( $res['ReturnMessage'] ?? '' ) . ' ' ) : 'אין תשובה תקינה. ' ) . '[' . self::$last_http . ']';
 			update_post_meta( $order_id, '_zcp_error', $why );
 			self::log( 'CreateSession נכשל: ' . $why );
 			wp_safe_redirect( $fail );
@@ -384,9 +384,27 @@ final class ZCP_Course_Payment {
 			self::$last_http = $r->get_error_message();
 			return null;
 		}
-		self::$last_http = 'HTTP ' . wp_remote_retrieve_response_code( $r );
-		$json = json_decode( wp_remote_retrieve_body( $r ), true );
-		return is_array( $json ) ? $json : null;
+		$raw             = wp_remote_retrieve_body( $r );
+		self::$last_http = 'HTTP ' . wp_remote_retrieve_response_code( $r ) . ' | ' . mb_substr( wp_strip_all_tags( $raw ), 0, 400 );
+		$json            = json_decode( $raw, true );
+		if ( is_string( $json ) ) { // לפעמים התשובה עטופה כמחרוזת JSON
+			$json = json_decode( $json, true );
+		}
+		if ( ! is_array( $json ) ) {
+			return null;
+		}
+		// מפתחות לא תלויי רישיות (SessionUrl / sessionUrl)
+		$norm = array();
+		$want = array( 'HasError', 'ReturnCode', 'ReturnMessage', 'SessionId', 'SessionUrl', 'CallBackJSON', 'TransactionID', 'TransactionSuccess' );
+		foreach ( $json as $k => $v ) {
+			$norm[ $k ] = $v;
+			foreach ( $want as $w ) {
+				if ( strcasecmp( $k, $w ) === 0 ) {
+					$norm[ $w ] = $v;
+				}
+			}
+		}
+		return $norm;
 	}
 
 	private static function notify( $order_id, $subject ) {
